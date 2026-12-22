@@ -24,7 +24,7 @@ OPENAI_COMPATIBLE = {
 }
 # Nama model gratis sering dipensiunkan (gemini-2.5-flash dan llama-3.3-70b sudah gagal di tiga penyedia).
 # Nilai ini hanya titik awal; tombol "Cek model yang tersedia" di sidebar membaca daftar model langsung dari penyedia.
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
