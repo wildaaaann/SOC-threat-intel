@@ -91,6 +91,14 @@ st.session_state.setdefault("tls_verify", True)
 for _n, _c in OPENAI_COMPATIBLE.items():
     st.session_state.setdefault(f"llm_model_{_n}", _c["model"])
 
+# Reset model NVIDIA lama yang tersimpan dari sesi sebelum default dinonaktifkan.
+# setdefault() tidak mengganti nilai lama di session_state, sehingga model pensiun bisa terus dipakai.
+_RETIRED_MODEL_IDS = {"NVIDIA NIM": {"mistralai/mistral-large-4-1t-a52b"}}
+for _provider, _retired_ids in _RETIRED_MODEL_IDS.items():
+    _model_key = f"llm_model_{_provider}"
+    if st.session_state.get(_model_key, "").strip() in _retired_ids:
+        st.session_state[_model_key] = OPENAI_COMPATIBLE[_provider]["model"]
+
 NAV = [
     ("INCIDENT OPERATIONS", [("Alert Manual", "manual"), ("Alert Wazuh", "wazuh"), ("Tiket Closed", "closed"), ("Uji Skenario", "scenario")]),
     ("ANALISIS", [("Evaluasi", "eval"), ("History", "history")]),
