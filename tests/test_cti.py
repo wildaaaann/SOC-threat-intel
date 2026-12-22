@@ -62,5 +62,39 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(cti.summarize_cti("VirusTotal", raw), ("OK", "malicious 1 dari 92 engine"))
 
 
+    def test_exception_json_escapes_quotes_and_newlines(self):
+        raw = cti._error_json('request failed: "gone"\\nretry later')
+        self.assertEqual(json.loads(raw), {"error": 'request failed: "gone"\\nretry later'})
+
+    def test_hybridanalysis_uses_get_search_endpoint_and_current_response_shape(self):
+        payload = {"sha256s": ["abc"], "reports": [{
+            "verdict": "malicious", "threat_score": 87,
+            "environment_description": "Windows 10 64 bit"
+        }]}
+        captured = {}
+        def fake_get(url, **kwargs):
+            captured["url"] = url
+            captured.update(kwargs)
+            return FakeResp(payload)
+        with mock.patch("requests.get", side_effect=fake_get):
+            raw = cti.query_hybridanalysis("a" * 64, "sha256", "key")
+        self.assertEqual(captured["url"], "https://hybrid-analysis.com/api/v2/search/hash")
+        self.assertEqual(captured["params"], {"hash": "a" * 64})
+        self.assertEqual(json.loads(raw)["verdict"], "malicious")
+
+    def test_hybridanalysis_supports_legacy_list_response(self):
+        payload = [{"verdict": "suspicious", "threat_score": 42, "environment_description": "Linux"}]
+        with mock.patch("requests.get", return_value=FakeResp(payload)):
+            raw = cti.query_hybridanalysis("a" * 64, "sha256", "key")
+        self.assertEqual(json.loads(raw)["verdict"], "suspicious")
+
+    def test_hash_verdict_is_insufficient_when_virustotal_failed(self):
+        self.assertIn("Insufficient Data", cti.generate_initial_verdict("sha256", '{"error":"503"}', ""))
+
+    def test_hash_verdict_still_uses_available_virustotal_stats(self):
+        raw = json.dumps({"last_analysis_stats": {"malicious": 36, "harmless": 38}})
+        self.assertIn("Likely Malicious", cti.generate_initial_verdict("sha256", raw, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

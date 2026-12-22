@@ -24,6 +24,11 @@ def set_min_interval(source, seconds):
     _MIN_INTERVAL[source] = float(seconds)
 
 
+def _error_json(error):
+    """Serialize API/network errors safely, including quotes and newlines."""
+    return json.dumps({"error": str(error)}, ensure_ascii=False)
+
+
 def _wait(source):
     interval = _MIN_INTERVAL.get(source, 0)
     if interval > 0:
@@ -59,7 +64,7 @@ def query_virustotal(ioc, ioc_type, api_key, verify=True):
         response = requests.get(url, headers={"x-apikey": api_key}, timeout=15, verify=verify)
         response.raise_for_status()
         return json.dumps(response.json().get("data", {}).get("attributes", {}), indent=2)
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def query_virustotal_relationships(ioc, ioc_type, api_key, verify=True):
@@ -87,7 +92,7 @@ def query_abuseipdb(ip, api_key, verify=True):
         response = requests.get("https://api.abuseipdb.com/api/v2/check", headers={"Accept": "application/json", "Key": api_key}, params={"ipAddress": ip, "maxAgeInDays": "90", "verbose": ""}, timeout=15, verify=verify)
         response.raise_for_status()
         return json.dumps(response.json().get("data", {}), indent=2)
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def query_tip_neiki(ioc, ioc_type, verify=True):
@@ -96,7 +101,7 @@ def query_tip_neiki(ioc, ioc_type, verify=True):
         response = requests.get(f"https://tip.neiki.dev/api/reports/file/{ioc}", timeout=30, verify=verify)
         response.raise_for_status()
         return json.dumps(response.json(), indent=2)
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def query_urlscan(ioc, ioc_type, api_key, verify=True):
@@ -117,7 +122,7 @@ def query_urlscan(ioc, ioc_type, api_key, verify=True):
                 summary["note"] = "No verdict is included in this search result. Absence of a verdict is not evidence that the domain is safe or malicious."
             return json.dumps(summary, indent=2)
         return '{"message": "No previous scans found on URLScan."}'
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def query_hybridanalysis(ioc, ioc_type, api_key, verify=True):
@@ -130,15 +135,24 @@ def query_hybridanalysis(ioc, ioc_type, api_key, verify=True):
             'Content-Type': 'application/x-www-form-urlencoded'
         }
         _wait("hybridanalysis")
-        response = requests.post("https://hybrid-analysis.com/api/v2/search/hash", headers=headers, data={'hash': ioc}, timeout=15, verify=verify)
+        # Hash lookup uses the GET search endpoint with a query parameter.
+        # Keep response handling compatible with both legacy list payloads and
+        # the current {"reports": [...]} response shape.
+        response = requests.get("https://www.hybrid-analysis.com/api/v2/search/hash", headers=headers, params={"hash": ioc}, timeout=15, verify=verify)
         response.raise_for_status()
-        results = response.json()
-        if results and isinstance(results, list) and len(results) > 0:
+        payload = response.json()
+        if isinstance(payload, dict):
+            results = payload.get("reports", [])
+        elif isinstance(payload, list):
+            results = payload
+        else:
+            results = []
+        if results and isinstance(results, list):
             top = results[0]
             summary = {"verdict": top.get("verdict"), "threat_score": top.get("threat_score"), "environment": top.get("environment_description")}
             return json.dumps(summary, indent=2)
         return '{"message": "No reports found on HybridAnalysis."}'
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def generate_initial_verdict(ioc_type, vt_data_str, abuse_data_str):
@@ -148,22 +162,33 @@ def generate_initial_verdict(ioc_type, vt_data_str, abuse_data_str):
     try: abuse_data = json.loads(abuse_data_str) if abuse_data_str else {}
     except: abuse_data = {}
 
+    vt_stats = vt_data.get("last_analysis_stats") if isinstance(vt_data, dict) else None
+    vt_available = isinstance(vt_stats, dict) and bool(vt_stats)
+    abuse_available = isinstance(abuse_data, dict) and "abuseConfidenceScore" in abuse_data
+
     if ioc_type in ["md5", "sha1", "sha256"]:
-        malicious = vt_data.get("last_analysis_stats", {}).get("malicious", 0)
+        if not vt_available:
+            return "Insufficient Data (VirusTotal analysis unavailable)"
+        malicious = vt_stats.get("malicious", 0)
         if 0 < malicious < 10: verdict, reasons = "False Positive", [f"VT: {malicious} (<10)"]
         elif malicious >= 10: verdict, reasons = "Likely Malicious", [f"VT: {malicious} (>=10)"]
     elif ioc_type == 'ip':
-        conf = abuse_data.get("abuseConfidenceScore", -1)
-        if conf == 0: verdict, reasons = "False Positive", ["AbuseIPDB: 0%"]
-        elif conf > 0: verdict, reasons = "Likely Malicious", [f"AbuseIPDB: {conf}%"]
-        malicious = vt_data.get("last_analysis_stats", {}).get("malicious", 0)
+        if not vt_available and not abuse_available:
+            return "Insufficient Data (VirusTotal and AbuseIPDB data unavailable)"
+        if abuse_available:
+            conf = abuse_data.get("abuseConfidenceScore", -1)
+            if conf == 0: verdict, reasons = "False Positive", ["AbuseIPDB: 0%"]
+            elif conf > 0: verdict, reasons = "Likely Malicious", [f"AbuseIPDB: {conf}%"]
+        malicious = vt_stats.get("malicious", 0) if vt_available else 0
         if malicious > 0: reasons.append(f"VT: {malicious}")
     elif ioc_type == 'domain':
-        malicious = vt_data.get("last_analysis_stats", {}).get("malicious", 0)
+        if not vt_available:
+            return "Insufficient Data (VirusTotal analysis unavailable)"
+        malicious = vt_stats.get("malicious", 0)
         if malicious > 4: verdict, reasons = "Likely Malicious", [f"VT: {malicious}"]
         elif malicious > 0: verdict, reasons = "Suspicious", [f"VT: {malicious}"]
 
-    if not reasons: return "Likely Benign (No negative indicators found)"
+    if not reasons: return "Likely Benign (No negative indicators found in available analysis)"
     return f"{verdict} ({'; '.join(reasons)})"
 
 
