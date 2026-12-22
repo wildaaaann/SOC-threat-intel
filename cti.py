@@ -92,7 +92,7 @@ def query_abuseipdb(ip, api_key, verify=True):
         response = requests.get("https://api.abuseipdb.com/api/v2/check", headers={"Accept": "application/json", "Key": api_key}, params={"ipAddress": ip, "maxAgeInDays": "90", "verbose": ""}, timeout=15, verify=verify)
         response.raise_for_status()
         return json.dumps(response.json().get("data", {}), indent=2)
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def query_tip_neiki(ioc, ioc_type, verify=True):
@@ -101,7 +101,7 @@ def query_tip_neiki(ioc, ioc_type, verify=True):
         response = requests.get(f"https://tip.neiki.dev/api/reports/file/{ioc}", timeout=30, verify=verify)
         response.raise_for_status()
         return json.dumps(response.json(), indent=2)
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def query_urlscan(ioc, ioc_type, api_key, verify=True):
@@ -122,7 +122,7 @@ def query_urlscan(ioc, ioc_type, api_key, verify=True):
                 summary["note"] = "No verdict is included in this search result. Absence of a verdict is not evidence that the domain is safe or malicious."
             return json.dumps(summary, indent=2)
         return '{"message": "No previous scans found on URLScan."}'
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def query_hybridanalysis(ioc, ioc_type, api_key, verify=True):
@@ -152,7 +152,7 @@ def query_hybridanalysis(ioc, ioc_type, api_key, verify=True):
             summary = {"verdict": top.get("verdict"), "threat_score": top.get("threat_score"), "environment": top.get("environment_description")}
             return json.dumps(summary, indent=2)
         return '{"message": "No reports found on HybridAnalysis."}'
-    except Exception as e: return f'{{"error": "{str(e)}"}}'
+    except Exception as e: return _error_json(e)
 
 
 def generate_initial_verdict(ioc_type, vt_data_str, abuse_data_str):
