@@ -14,7 +14,9 @@ import requests
 # Semua penyedia ini memakai format OpenAI `/chat/completions`. Gemini dipanggil lewat `gemini_fn` dari app.
 # Nama model hanya nilai awal dan bisa diubah di sidebar: katalog model gratis sering berganti.
 OPENAI_COMPATIBLE = {
-    "NVIDIA NIM": {"base_url": "https://integrate.api.nvidia.com/v1", "model": "mistralai/mistral-large-4-1t-a52b"},
+    # Model NIM tidak di-hardcode karena katalog sering berubah dan model lama bisa HTTP 410.
+    # Pilih ID aktif dari tombol "Cek model yang tersedia" di sidebar.
+    "NVIDIA NIM": {"base_url": "https://integrate.api.nvidia.com/v1", "model": ""},
     "Groq": {"base_url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b"},
     # "openrouter/free" memilih sendiri satu model gratis yang sedang tersedia. Model yang benar-benar menjawab
     # dicatat dari respons (lihat run_chain), karena akurasi harus dihitung per model.
@@ -29,6 +31,18 @@ _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 class LLMError(Exception):
     """Kegagalan satu penyedia yang layak dicoba ulang di penyedia lain."""
+
+
+def normalize_gemini_model(value):
+    """Normalisasi label sederhana dan validasi ID model sebelum dikirim ke URL API."""
+    model = str(value or "").strip()
+    if model.startswith("models/"):
+        model = model[len("models/"):]
+    if any(ch.isspace() for ch in model):
+        model = re.sub(r"\s+", "-", model).lower()
+    if not model or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
+        raise LLMError("ID model Gemini tidak valid. Gunakan ID API seperti 'gemini-3.8-flash', bukan URL atau teks dengan karakter khusus.")
+    return model
 
 
 def build_attempts(gemini_key, extra, fallback=True, gemini_model=None, gemini_fallback_models=None):
@@ -60,10 +74,11 @@ def build_attempts(gemini_key, extra, fallback=True, gemini_model=None, gemini_f
             attempts.append({"provider": "Gemini", "model": model, "key": key, "kind": "gemini", "slot": f"#{slot}"})
     for name, cfg in OPENAI_COMPATIBLE.items():
         entry = (extra or {}).get(name) or {}
-        if entry.get("key"):
+        model = (entry.get("model") or cfg["model"] or "").strip()
+        if entry.get("key") and model:
             attempts.append({
                 "provider": name,
-                "model": (entry.get("model") or cfg["model"]).strip(),
+                "model": model,
                 "key": entry["key"],
                 "kind": "openai",
                 "base_url": cfg["base_url"],
@@ -106,6 +121,11 @@ def call_openai_compatible(prompt, attempt, verify, post=requests.post, timeout=
         raise LLMError(f"API key ditolak (HTTP {status})")
     if status in (404, 410):
         raise LLMError(f"Model '{attempt['model']}' tidak tersedia (HTTP {status}); kemungkinan sudah dipensiunkan. Klik 'Cek model yang tersedia' di sidebar lalu ganti nama modelnya")
+    if status == 413:
+        detail = _error_message(response)
+        if re.search(r"tokens? per minute|\bTPM\b", detail, re.IGNORECASE):
+            raise LLMError(f"Kuota token per menit provider tercapai (HTTP 413): {detail}")
+        raise LLMError(f"Request ditolak karena ukuran/batas payload (HTTP 413): {detail}")
     if status >= 400:
         raise LLMError(f"HTTP {status}: {_error_message(response)}")
     try:
@@ -180,7 +200,8 @@ def gemini_generate(prompt, key, model, verify=True):
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         client = genai.Client(api_key=key, http_options=types.HttpOptions(client_args={'verify': context}))
-    return client.models.generate_content(model=model, contents=prompt).text
+    model_id = normalize_gemini_model(model)
+    return client.models.generate_content(model=model_id, contents=prompt).text
 
 
 def list_models(provider, key, verify=True, get=None, timeout=20):
