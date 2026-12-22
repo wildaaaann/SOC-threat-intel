@@ -4,7 +4,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from llm_providers import GEMINI_MODEL, OPENAI_COMPATIBLE, LLMError, build_attempts, list_models, run_chain  # noqa: E402
+from llm_providers import (GEMINI_MODEL, OPENAI_COMPATIBLE, LLMError, build_attempts,
+                           list_models, normalize_gemini_model, run_chain)  # noqa: E402
 
 
 class FakeResp:
@@ -105,6 +106,19 @@ class ChainTests(unittest.TestCase):
 
 
 class ModelAvailabilityTests(unittest.TestCase):
+    def test_gemini_display_name_is_normalized_to_api_id(self):
+        self.assertEqual(normalize_gemini_model("Gemini 3.8 Flash"), "gemini-3.8-flash")
+        self.assertEqual(normalize_gemini_model("models/gemini-3.8-flash"), "gemini-3.8-flash")
+
+    def test_gemini_model_rejects_unsafe_url_characters(self):
+        for value in ("gemini/3.8-flash", "https://example.com/model", "#1"):
+            with self.assertRaises(LLMError):
+                normalize_gemini_model(value)
+
+    def test_nvidia_without_selected_model_is_skipped(self):
+        attempts = build_attempts("", {"NVIDIA NIM": {"key": "nvidia-key", "model": ""}})
+        self.assertEqual(attempts, [])
+
     def test_retired_model_404_and_410_say_how_to_fix_it(self):
         for code in (404, 410):
             post = make_post([FakeResp(code)])
@@ -149,6 +163,13 @@ class ModelAvailabilityTests(unittest.TestCase):
 
 class DiagnosticsAndRetryTests(unittest.TestCase):
     NO_WAIT = {"retry_wait": 0, "sleep": lambda s: None}
+
+    def test_groq_tpm_413_is_reported_as_provider_quota(self):
+        resp = FakeResp(413, {"error": {"message": "Request too large for model on tokens per minute (TPM): Limit 80"}})
+        _, _, log = run_chain("p", build_attempts("", {"Groq": {"key": "g"}}), None,
+                              post=make_post([resp]), **self.NO_WAIT)
+        self.assertIn("Kuota token per menit", log[0]["Detail"])
+        self.assertIn("TPM", log[0]["Detail"])
 
     def test_provider_error_message_is_shown_without_the_key(self):
         resp = FakeResp(400, {"error": {"message": "model requires terms acceptance"}})
