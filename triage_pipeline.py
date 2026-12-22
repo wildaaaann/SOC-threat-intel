@@ -53,12 +53,38 @@ def enrich(*, alert_name, ioc_input, related_ip, raw_text, action, alert_fields,
 
     initial_verdict = generate_initial_verdict(ioc_type, vt, abuse)
 
-    collated = f"VirusTotal Data:\n{vt}\n"
-    if vt_rel: collated += f"\nVirusTotal Relationships:\n{json.dumps(vt_rel, indent=2)}\n"
-    if abuse: collated += f"\nAbuseIPDB Data:\n{abuse}\n"
-    if urlscan: collated += f"\nURLScan Data:\n{urlscan}\n"
-    if hybrid: collated += f"\nHybridAnalysis Data:\n{hybrid}\n"
-    if tip: collated += f"\nTIP Neiki Data:\n{tip}\n"
+    # Hanya masukkan payload CTI yang valid ke bagian data. Error tiap provider
+    # tetap tercatat di CTI Retrieval Log di bawah, bukan dipresentasikan sebagai intel.
+    collated = ""
+    for _source, _raw in (
+        ("VirusTotal Data", vt),
+        ("VirusTotal Relationships", vt_rel),
+        ("AbuseIPDB Data", abuse),
+        ("URLScan Data", urlscan),
+        ("HybridAnalysis Data", hybrid),
+        ("TIP Neiki Data", tip),
+    ):
+        if not _raw:
+            continue
+        _status, _finding = next(
+            ((row["Status"], row["Temuan"]) for row in cti_log if row["Sumber"] == _source.replace(" Data", "")),
+            ("OK", ""),
+        )
+        if _status not in ("OK", "Tidak ada data"):
+            continue
+        if isinstance(_raw, dict):
+            if any(isinstance(value, dict) and "error" in value for value in _raw.values()):
+                continue
+            _payload = json.dumps(_raw, indent=2)
+        else:
+            try:
+                _decoded = json.loads(_raw)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(_decoded, dict) and "error" in _decoded:
+                continue
+            _payload = _raw
+        collated += f"\\n{_source}:\\n{_payload}\\n"
 
     # Hanya IoC hasil ekstraksi dan kolom alert yang aman yang ikut ke prompt. Teks mentah alert tidak dikirim ke AI.
     other_iocs = [i for i in extracted_iocs if i["value"] != ioc]
