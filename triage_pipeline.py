@@ -66,8 +66,9 @@ def enrich(*, alert_name, ioc_input, related_ip, raw_text, action, alert_fields,
     ):
         if not _raw:
             continue
+        _log_source = "VirusTotal (relationships)" if _source == "VirusTotal Relationships" else _source.replace(" Data", "")
         _status, _finding = next(
-            ((row["Status"], row["Temuan"]) for row in cti_log if row["Sumber"] == _source.replace(" Data", "")),
+            ((row["Status"], row["Temuan"]) for row in cti_log if row["Sumber"] == _log_source),
             ("OK", ""),
         )
         if _status not in ("OK", "Tidak ada data"):
@@ -84,7 +85,7 @@ def enrich(*, alert_name, ioc_input, related_ip, raw_text, action, alert_fields,
             if isinstance(_decoded, dict) and "error" in _decoded:
                 continue
             _payload = _raw
-        collated += f"\\n{_source}:\\n{_payload}\\n"
+        collated += f"\n{_source}:\n{_payload}\n"
 
     # Hanya IoC hasil ekstraksi dan kolom alert yang aman yang ikut ke prompt. Teks mentah alert tidak dikirim ke AI.
     other_iocs = [i for i in extracted_iocs if i["value"] != ioc]
